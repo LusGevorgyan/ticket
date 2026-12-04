@@ -24,8 +24,17 @@ interface FlatPlace extends Place {
   LevelName: string;
 }
 
+interface CachedHallPayload {
+  savedAt: string;
+  data: HallData;
+}
+
+const CACHE_KEY = 'hall_seats_cache_1005223';
+
 export default function HallSeatsTable() {
   const [hallData, setHallData] = useState<HallData | null>(null);
+  const [cachedAt, setCachedAt] = useState<string | null>(null);
+  const [isFromCache, setIsFromCache] = useState<boolean>(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -34,6 +43,27 @@ export default function HallSeatsTable() {
   const [searchQuery, setSearchQuery] = useState<string>('');
 
   useEffect(() => {
+    function loadFromCache(reasonMessage?: string): boolean {
+      try {
+        const rawCache = localStorage.getItem(CACHE_KEY);
+        if (!rawCache) return false;
+
+        const parsedCache: CachedHallPayload = JSON.parse(rawCache);
+        if (!parsedCache?.data?.Levels) return false;
+
+        setHallData(parsedCache.data);
+        setCachedAt(parsedCache.savedAt);
+        setIsFromCache(true);
+        if (reasonMessage) {
+          setError(reasonMessage);
+        }
+        return true;
+      } catch (cacheErr) {
+        console.error('Քեշ կարդալու սխալ:', cacheErr);
+        return false;
+      }
+    }
+
     async function fetchHallData() {
       try {
         const response = await fetch('/api/place/hallplanajax/1005223?clusterradius=61', {
@@ -52,12 +82,12 @@ export default function HallSeatsTable() {
 
         const seatsIndex = text.indexOf('.seats(');
         if (seatsIndex === -1) {
-          throw new Error(".seats( ֆունկցիան չգտնվեց պատասխանում");
+          throw new Error('.seats( ֆունկցիան չգտնվեց պատասխանում');
         }
 
         const startIndex = text.indexOf('{', seatsIndex);
         if (startIndex === -1) {
-          throw new Error("JSON սկիզբը չգտնվեց");
+          throw new Error('JSON սկիզբը չգտնվեց');
         }
 
         let braceCount = 0;
@@ -66,7 +96,7 @@ export default function HallSeatsTable() {
         let escape = false;
 
         for (let i = startIndex; i < text.length; i++) {
-          let char = text[i];
+          const char = text[i];
           if (escape) { escape = false; continue; }
           if (char === '\\') { escape = true; continue; }
           if (char === '"') { inString = !inString; continue; }
@@ -87,16 +117,35 @@ export default function HallSeatsTable() {
         if (endIndex !== -1) {
           const jsonString = text.substring(startIndex, endIndex + 1);
           const parsedData: HallData = JSON.parse(jsonString);
+
           setHallData(parsedData);
+          setIsFromCache(false);
+          setError(null);
+
+          const nowIso = new Date().toISOString();
+          setCachedAt(nowIso);
+
+          try {
+            const payload: CachedHallPayload = {
+              savedAt: nowIso,
+              data: parsedData
+            };
+            localStorage.setItem(CACHE_KEY, JSON.stringify(payload));
+          } catch (storageErr) {
+            console.warn('Չհաջողվեց պահել localStorage-ում:', storageErr);
+          }
         } else {
-          throw new Error("JSON-ի փակվող փակագիծը չգտնվեց");
+          throw new Error('JSON-ի փակվող փակագիծը չգտնվեց');
         }
       } catch (err: unknown) {
-        console.error("Սխալ:", err);
-        if (err instanceof Error) {
-          setError(err.message);
-        } else {
-          setError("Անհայտ սխալ");
+        console.error('Սխալ:', err);
+        const message = err instanceof Error ? err.message : 'Անհայտ սխալ';
+
+        const restored = loadFromCache(message);
+        if (!restored) {
+          setHallData(null);
+          setIsFromCache(false);
+          setError(message);
         }
       } finally {
         setLoading(false);
@@ -108,7 +157,7 @@ export default function HallSeatsTable() {
 
   const allPlaces = useMemo<FlatPlace[]>(() => {
     if (!hallData?.Levels) return [];
-    let list: FlatPlace[] = [];
+    const list: FlatPlace[] = [];
     hallData.Levels.forEach((level) => {
       level.Places?.forEach((place) => {
         list.push({
@@ -133,8 +182,8 @@ export default function HallSeatsTable() {
     return allPlaces.filter((place) => {
       const matchSector = selectedSector === 'ALL' || place.LevelName === selectedSector;
       const matchPrice = selectedPrice === 'ALL' || place.Price.toString() === selectedPrice;
-      const matchSearch = searchQuery === '' || 
-        place.Row.toLowerCase().includes(searchQuery.toLowerCase()) || 
+      const matchSearch = searchQuery === '' ||
+        place.Row.toLowerCase().includes(searchQuery.toLowerCase()) ||
         place.Seat.toLowerCase().includes(searchQuery.toLowerCase());
 
       return matchSector && matchPrice && matchSearch;
@@ -143,7 +192,7 @@ export default function HallSeatsTable() {
 
   const groupedPlaces = useMemo(() => {
     const groups: { [sector: string]: FlatPlace[] } = {};
-    filteredPlaces.forEach(place => {
+    filteredPlaces.forEach((place) => {
       if (!groups[place.LevelName]) {
         groups[place.LevelName] = [];
       }
@@ -159,7 +208,9 @@ export default function HallSeatsTable() {
   };
 
   if (loading) return <div style={styles.centerMessage}>Բեռնվում է տվյալները...</div>;
-  if (error) return <div style={{ ...styles.centerMessage, color: '#ef4444' }}>Սխալ՝ {error}</div>;
+  if (error && !hallData) {
+    return <div style={{ ...styles.centerMessage, color: '#ef4444' }}>Սխալ՝ {error}</div>;
+  }
 
   return (
     <div style={styles.container}>
@@ -202,12 +253,19 @@ export default function HallSeatsTable() {
         }
       `}</style>
 
+      {isFromCache && hallData && (
+        <div style={styles.cacheBanner}>
+          Սերվերը հասանելի չէ ({error})։ Ցուցադրվում է վերջին պահված արդյունքը
+          {cachedAt ? ` (${new Date(cachedAt).toLocaleString('hy-AM')})` : ''}։
+        </div>
+      )}
+
       {/* Ֆիլտրերի վահանակ */}
       <div style={styles.filtersPanel}>
         <div style={styles.filterItem}>
           <label style={styles.label}>Սեկտոր</label>
-          <select 
-            value={selectedSector} 
+          <select
+            value={selectedSector}
             onChange={(e) => setSelectedSector(e.target.value)}
             style={styles.control}
           >
@@ -220,8 +278,8 @@ export default function HallSeatsTable() {
 
         <div style={styles.filterItem}>
           <label style={styles.label}>Գին</label>
-          <select 
-            value={selectedPrice} 
+          <select
+            value={selectedPrice}
             onChange={(e) => setSelectedPrice(e.target.value)}
             style={styles.control}
           >
@@ -234,9 +292,9 @@ export default function HallSeatsTable() {
 
         <div style={styles.filterItem}>
           <label style={styles.label}>Որոնել (Շարք / Տեղ)</label>
-          <input 
-            type="text" 
-            placeholder="Օր. շարք 13, տեղ 19..." 
+          <input
+            type="text"
+            placeholder="Օր. շարք 13, տեղ 19..."
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
             style={styles.control}
@@ -244,7 +302,7 @@ export default function HallSeatsTable() {
         </div>
 
         <div style={{ ...styles.filterItem, display: 'flex', alignItems: 'flex-end', justifyContent: 'end' }}>
-          <button 
+          <button
             onClick={clearFilters}
             style={styles.button}
           >
@@ -312,6 +370,16 @@ const styles = {
     color: 'var(--text-main)',
     minHeight: '100vh',
     boxSizing: 'border-box' as const
+  },
+  cacheBanner: {
+    marginBottom: '12px',
+    padding: '10px 14px',
+    borderRadius: '8px',
+    backgroundColor: '#fef3c7',
+    color: '#92400e',
+    border: '1px solid #f59e0b',
+    fontSize: '13px',
+    fontWeight: '500' as const
   },
   centerMessage: {
     padding: '48px 16px',
@@ -429,7 +497,7 @@ const styles = {
     textAlign: 'left' as const,
     fontSize: '14px',
     color: 'var(--text-main)',
-    tableLayout: 'fixed' as const, // Սա ապահովում է, որ սյունակների չափերը խստորեն հավասար լինեն
+    tableLayout: 'fixed' as const
   },
   th: {
     padding: '10px 16px',
@@ -440,7 +508,7 @@ const styles = {
     position: 'sticky' as const,
     top: 0,
     zIndex: 10,
-    width: '33.33%', // Յուրաքանչյուր սյունակ զբաղեցնում է հավասար 33.33%
+    width: '33.33%'
   },
   tr: {
     borderBottom: '1px solid var(--border-color)'
@@ -448,7 +516,7 @@ const styles = {
   td: {
     padding: '10px 16px',
     color: 'var(--text-main)',
-    width: '33.33%', // Բջիջների լայնությունը նույնպես հավասարեցվում է
+    width: '33.33%',
     wordBreak: 'break-word' as const
   },
   noData: {
