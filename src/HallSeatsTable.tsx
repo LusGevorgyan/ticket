@@ -178,6 +178,21 @@ export default function HallSeatsTable() {
     return [...new Set(allPlaces.map((p) => p.Price))].sort((a, b) => a - b);
   }, [allPlaces]);
 
+  function formatLocalDateTime(isoString: string): string {
+  const date = new Date(isoString);
+  const pad = (n: number) => n.toString().padStart(2, '0');
+
+  const day = pad(date.getDate());
+  const month = pad(date.getMonth() + 1);
+  const year = date.getFullYear();
+
+  const hours = pad(date.getHours());
+  const minutes = pad(date.getMinutes());
+  const seconds = pad(date.getSeconds());
+
+  return `${day}.${month}.${year}, ${hours}:${minutes}:${seconds}`;
+}
+
   const filteredPlaces = useMemo(() => {
     return allPlaces.filter((place) => {
       const matchSector = selectedSector === 'ALL' || place.LevelName === selectedSector;
@@ -253,10 +268,20 @@ export default function HallSeatsTable() {
         }
       `}</style>
 
+      <div style={styles.cacheMeta}>
+        Վերջին թարմացում՝ <strong>{formatLocalDateTime(cachedAt as string)}</strong>{' '}
+      </div>
       {isFromCache && hallData && (
         <div style={styles.cacheBanner}>
-          Սերվերը հասանելի չէ ({error})։ Ցուցադրվում է վերջին պահված արդյունքը
-          {cachedAt ? ` (${new Date(cachedAt).toLocaleString('hy-AM')})` : ''}։
+          <div>
+            Սերվերը հասանելի չէ ({error})։ Ցուցադրվում է վերջին թարմացված քեշը (ոչ թե պարտադիր վերջին գնված տոմսի ժամը)։
+          </div>
+          {cachedAt && (
+            <div style={styles.cacheMeta}>
+              Վերջին թարմացում՝ <strong>{new Date(cachedAt).toLocaleString('hy-AM')}</strong>{' '}
+              <code>(savedAt: {cachedAt})</code>
+            </div>
+          )}
         </div>
       )}
 
@@ -379,7 +404,14 @@ const styles = {
     color: '#92400e',
     border: '1px solid #f59e0b',
     fontSize: '13px',
-    fontWeight: '500' as const
+    fontWeight: '500' as const,
+    display: 'flex',
+    flexDirection: 'column' as const,
+    gap: '4px'
+  },
+  cacheMeta: {
+    fontSize: '12px',
+    opacity: 0.95
   },
   centerMessage: {
     padding: '48px 16px',
